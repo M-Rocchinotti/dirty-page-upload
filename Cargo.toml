@@ -38,3 +38,9 @@ libc = "0.2"
 [[example]]
 name = "d3d12_upload"
 required-features = ["d3d12"]
+
+# Tests run optimized: the race stress tests in tests/threads.rs need
+# millions of take() calls per second to hit the windows they check.
+# Debug assertions and overflow checks stay on.
+[profile.test]
+opt-level = 3
