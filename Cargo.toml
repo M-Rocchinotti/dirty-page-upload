@@ -1,0 +1,40 @@
+[package]
+name = "dirty-page-upload"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Track which pages of a CPU buffer changed and upload only those ranges to the GPU, with a hot/cold page policy."
+license = "MIT"
+repository = "https://github.com/M-Rocchinotti/dirty-page-upload"
+readme = "README.md"
+keywords = ["gpu", "upload", "dirty-tracking", "write-watch", "d3d12"]
+categories = ["memory-management", "graphics"]
+
+[features]
+default = []
+# Enables the examples/d3d12_upload.rs example (pulls in the `windows` crate).
+d3d12 = ["dep:windows"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Memory",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_SystemInformation",
+] }
+windows = { version = "0.62", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Threading",
+    "Win32_Security",
+] }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"
+
+[[example]]
+name = "d3d12_upload"
+required-features = ["d3d12"]
