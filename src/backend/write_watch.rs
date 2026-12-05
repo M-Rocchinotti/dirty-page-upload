@@ -58,7 +58,13 @@ impl WriteWatchTracker {
         }
         let page_size = os::page_size();
         let len = os::round_to_pages(len, page_size);
-        let mapping = Mapping::new(len, AllocOptions { write_watch: true, write_combined })?;
+        let mapping = Mapping::new(
+            len,
+            AllocOptions {
+                write_watch: true,
+                write_combined,
+            },
+        )?;
         let pages = len / page_size;
         // The kernel reports a page as written the first time it is touched,
         // even by a read, because it zero-fills it then. Touch every page now
@@ -156,7 +162,8 @@ impl Backend for WriteWatchTracker {
         }
         if !untracked {
             // The new interval starts now.
-            self.mapping.reset_write_watch(page * self.page_size, self.page_size)?;
+            self.mapping
+                .reset_write_watch(page * self.page_size, self.page_size)?;
         }
         Ok(())
     }

@@ -30,8 +30,16 @@ struct Gpu {
     fence_value: u64,
 }
 
-fn buffer(device: &ID3D12Device, heap: D3D12_HEAP_TYPE, size: usize, state: D3D12_RESOURCE_STATES) -> windows::core::Result<ID3D12Resource> {
-    let props = D3D12_HEAP_PROPERTIES { Type: heap, ..Default::default() };
+fn buffer(
+    device: &ID3D12Device,
+    heap: D3D12_HEAP_TYPE,
+    size: usize,
+    state: D3D12_RESOURCE_STATES,
+) -> windows::core::Result<ID3D12Resource> {
+    let props = D3D12_HEAP_PROPERTIES {
+        Type: heap,
+        ..Default::default()
+    };
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
         Alignment: 0,
@@ -40,13 +48,25 @@ fn buffer(device: &ID3D12Device, heap: D3D12_HEAP_TYPE, size: usize, state: D3D1
         DepthOrArraySize: 1,
         MipLevels: 1,
         Format: DXGI_FORMAT_UNKNOWN,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         Flags: D3D12_RESOURCE_FLAG_NONE,
     };
     let mut res: Option<ID3D12Resource> = None;
     // SAFETY: valid descriptors; the out pointer receives an owned interface.
-    unsafe { device.CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut res)? };
+    unsafe {
+        device.CreateCommittedResource(
+            &props,
+            D3D12_HEAP_FLAG_NONE,
+            &desc,
+            state,
+            None,
+            &mut res,
+        )?
+    };
     Ok(res.expect("CreateCommittedResource returned no resource"))
 }
 
@@ -58,21 +78,33 @@ impl Gpu {
         let device = device.expect("D3D12CreateDevice returned no device");
         // SAFETY: plain object creation with valid descriptors.
         unsafe {
-            let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-                Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
-                ..Default::default()
-            })?;
-            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+            let queue: ID3D12CommandQueue =
+                device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                    Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+                    ..Default::default()
+                })?;
+            let allocator: ID3D12CommandAllocator =
+                device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
             let list: ID3D12GraphicsCommandList =
                 device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
             list.Close()?;
             let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-            Ok(Gpu { device, queue, allocator, list, fence, fence_value: 0 })
+            Ok(Gpu {
+                device,
+                queue,
+                allocator,
+                list,
+                fence,
+                fence_value: 0,
+            })
         }
     }
 
     /// Records commands with `record`, submits them and waits for the GPU.
-    fn submit_and_wait(&mut self, record: impl FnOnce(&ID3D12GraphicsCommandList)) -> windows::core::Result<()> {
+    fn submit_and_wait(
+        &mut self,
+        record: impl FnOnce(&ID3D12GraphicsCommandList),
+    ) -> windows::core::Result<()> {
         // SAFETY: the previous submission finished (we always wait), so the
         // allocator and list can be reset.
         unsafe {
@@ -102,13 +134,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let backend = WriteWatchTracker::new(REGION)?;
-    let config = TrackerConfig { policy: Policy::HotCold(HotColdConfig::default()), max_gap: 64 << 10, initial_full: true };
+    let config = TrackerConfig {
+        policy: Policy::HotCold(HotColdConfig::default()),
+        max_gap: 64 << 10,
+        initial_full: true,
+    };
     let mut tracker = Tracker::new(backend, config);
     let mut sink = StagingSink::with_alignment(16)?;
 
-    let gpu_buffer = buffer(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, REGION, D3D12_RESOURCE_STATE_COMMON)?;
-    let upload = buffer(&gpu.device, D3D12_HEAP_TYPE_UPLOAD, REGION, D3D12_RESOURCE_STATE_GENERIC_READ)?;
-    let readback = buffer(&gpu.device, D3D12_HEAP_TYPE_READBACK, REGION, D3D12_RESOURCE_STATE_COPY_DEST)?;
+    let gpu_buffer = buffer(
+        &gpu.device,
+        D3D12_HEAP_TYPE_DEFAULT,
+        REGION,
+        D3D12_RESOURCE_STATE_COMMON,
+    )?;
+    let upload = buffer(
+        &gpu.device,
+        D3D12_HEAP_TYPE_UPLOAD,
+        REGION,
+        D3D12_RESOURCE_STATE_GENERIC_READ,
+    )?;
+    let readback = buffer(
+        &gpu.device,
+        D3D12_HEAP_TYPE_READBACK,
+        REGION,
+        D3D12_RESOURCE_STATE_COPY_DEST,
+    )?;
 
     let mut upload_ptr: *mut c_void = std::ptr::null_mut();
     // SAFETY: upload heaps stay mapped for their whole life.
@@ -129,13 +180,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // SAFETY: the staging bytes fit in the REGION-sized upload buffer
         // (aligned packing of at most REGION dirty bytes never exceeds it here).
         assert!(sink.staging().len() <= REGION);
-        unsafe { std::ptr::copy_nonoverlapping(sink.staging().as_ptr(), upload_ptr.cast::<u8>(), sink.staging().len()) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                sink.staging().as_ptr(),
+                upload_ptr.cast::<u8>(),
+                sink.staging().len(),
+            )
+        };
         let copies = sink.copies().to_vec();
         gpu.submit_and_wait(|list| {
             for c in &copies {
                 // SAFETY: offsets and lengths are inside both buffers.
                 unsafe {
-                    list.CopyBufferRegion(&gpu_buffer, c.dst_offset as u64, &upload, c.src_offset as u64, c.len as u64)
+                    list.CopyBufferRegion(
+                        &gpu_buffer,
+                        c.dst_offset as u64,
+                        &upload,
+                        c.src_offset as u64,
+                        c.len as u64,
+                    )
                 };
             }
         })?;
@@ -153,7 +216,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Read the GPU buffer back and compare with the CPU region.
     gpu.submit_and_wait(|list| unsafe { list.CopyResource(&readback, &gpu_buffer) })?;
     let mut rb_ptr: *mut c_void = std::ptr::null_mut();
-    let range = D3D12_RANGE { Begin: 0, End: REGION };
+    let range = D3D12_RANGE {
+        Begin: 0,
+        End: REGION,
+    };
     // SAFETY: the copy finished; the readback buffer holds REGION bytes.
     let gpu_bytes = unsafe {
         readback.Map(0, Some(&range), Some(&mut rb_ptr))?;

@@ -28,7 +28,11 @@ fn writer(base: SendPtr, seed: u64, stop: Arc<AtomicBool>, go: Arc<Barrier>) -> 
         x ^= x << 17;
         // Writers mostly hit a small hot area, sometimes anywhere.
         let words = LEN / 8;
-        let idx = if x % 4 == 0 { (x >> 8) as usize % words } else { (x >> 8) as usize % 8192 };
+        let idx = if x % 4 == 0 {
+            (x >> 8) as usize % words
+        } else {
+            (x >> 8) as usize % 8192
+        };
         seq += 1;
         let value = (seed << 48) | seq;
         // SAFETY: idx < LEN / 8 and the region outlives the writer (joined
@@ -41,7 +45,14 @@ fn writer(base: SendPtr, seed: u64, stop: Arc<AtomicBool>, go: Arc<Barrier>) -> 
 
 fn run<B: Backend>(backend: B, policy: Policy) {
     let name = backend.name();
-    let mut t = Tracker::new(backend, TrackerConfig { policy, max_gap: 16 << 10, initial_full: true });
+    let mut t = Tracker::new(
+        backend,
+        TrackerConfig {
+            policy,
+            max_gap: 16 << 10,
+            initial_full: true,
+        },
+    );
     let mut sink = StagingSink::new();
     let mut mirror = vec![0u8; LEN];
     let base = SendPtr(t.as_mut_ptr() as usize);
@@ -76,24 +87,44 @@ fn run<B: Backend>(backend: B, policy: Policy) {
     let mut region = vec![0u8; LEN];
     t.read(0, &mut region).unwrap();
     let first_diff = mirror.iter().zip(&region).position(|(a, b)| a != b);
-    assert_eq!(first_diff, None, "{name} {policy:?}: a write was lost ({total_writes} writes, hot max {hot_seen})");
+    assert_eq!(
+        first_diff, None,
+        "{name} {policy:?}: a write was lost ({total_writes} writes, hot max {hot_seen})"
+    );
 }
 
 fn hot_cold() -> Policy {
-    Policy::HotCold(HotColdConfig { promote_after: 2, hot_frames_min: 4, hot_frames_max: 32, max_hot_bytes: 1 << 20 })
+    Policy::HotCold(HotColdConfig {
+        promote_after: 2,
+        hot_frames_min: 4,
+        hot_frames_max: 32,
+        max_hot_bytes: 1 << 20,
+    })
 }
 
 #[cfg(windows)]
 #[test]
 fn write_watch_loses_no_write_under_concurrent_writers() {
-    run(dirty_page_upload::WriteWatchTracker::new(LEN).unwrap(), Policy::TrackAll);
-    run(dirty_page_upload::WriteWatchTracker::new(LEN).unwrap(), hot_cold());
+    run(
+        dirty_page_upload::WriteWatchTracker::new(LEN).unwrap(),
+        Policy::TrackAll,
+    );
+    run(
+        dirty_page_upload::WriteWatchTracker::new(LEN).unwrap(),
+        hot_cold(),
+    );
 }
 
 #[test]
 fn guard_loses_no_write_under_concurrent_writers() {
-    run(dirty_page_upload::GuardTracker::new(LEN).unwrap(), Policy::TrackAll);
-    run(dirty_page_upload::GuardTracker::new(LEN).unwrap(), hot_cold());
+    run(
+        dirty_page_upload::GuardTracker::new(LEN).unwrap(),
+        Policy::TrackAll,
+    );
+    run(
+        dirty_page_upload::GuardTracker::new(LEN).unwrap(),
+        hot_cold(),
+    );
 }
 
 // Stress variant: a small region, writers on random pages all over it and a
@@ -116,14 +147,26 @@ fn stress_writer(base: SendPtr, seed: u64, stop: Arc<AtomicBool>, go: Arc<Barrie
         x ^= x << 17;
         seq += 1;
         // SAFETY: index < STRESS_LEN / 8; the region outlives the writer.
-        unsafe { std::ptr::write_volatile((base.0 as *mut u64).add((x >> 8) as usize % words), (seed << 48) | seq) };
+        unsafe {
+            std::ptr::write_volatile(
+                (base.0 as *mut u64).add((x >> 8) as usize % words),
+                (seed << 48) | seq,
+            )
+        };
     }
     seq
 }
 
 fn stress<B: Backend>(backend: B, policy: Policy) {
     let name = backend.name();
-    let mut t = Tracker::new(backend, TrackerConfig { policy, max_gap: 0, initial_full: true });
+    let mut t = Tracker::new(
+        backend,
+        TrackerConfig {
+            policy,
+            max_gap: 0,
+            initial_full: true,
+        },
+    );
     let mut sink = StagingSink::new();
     let mut mirror = vec![0u8; STRESS_LEN];
     let base = SendPtr(t.as_mut_ptr() as usize);
@@ -152,7 +195,11 @@ fn stress<B: Backend>(backend: B, policy: Policy) {
     let mut region = vec![0u8; STRESS_LEN];
     t.read(0, &mut region).unwrap();
     let page = t.page_size();
-    let lost = mirror.chunks(page).zip(region.chunks(page)).filter(|(a, b)| a != b).count();
+    let lost = mirror
+        .chunks(page)
+        .zip(region.chunks(page))
+        .filter(|(a, b)| a != b)
+        .count();
     assert_eq!(
         lost, 0,
         "{name} {policy:?}: {lost} of {} pages lost a write ({frames} frames, {total_writes} writes)",
@@ -161,18 +208,35 @@ fn stress<B: Backend>(backend: B, policy: Policy) {
 }
 
 fn stress_hot_cold() -> Policy {
-    Policy::HotCold(HotColdConfig { promote_after: 2, hot_frames_min: 4, hot_frames_max: 32, max_hot_bytes: 128 << 10 })
+    Policy::HotCold(HotColdConfig {
+        promote_after: 2,
+        hot_frames_min: 4,
+        hot_frames_max: 32,
+        max_hot_bytes: 128 << 10,
+    })
 }
 
 #[test]
 fn guard_loses_no_write_in_tight_take_loop() {
-    stress(dirty_page_upload::GuardTracker::new(STRESS_LEN).unwrap(), Policy::TrackAll);
-    stress(dirty_page_upload::GuardTracker::new(STRESS_LEN).unwrap(), stress_hot_cold());
+    stress(
+        dirty_page_upload::GuardTracker::new(STRESS_LEN).unwrap(),
+        Policy::TrackAll,
+    );
+    stress(
+        dirty_page_upload::GuardTracker::new(STRESS_LEN).unwrap(),
+        stress_hot_cold(),
+    );
 }
 
 #[cfg(windows)]
 #[test]
 fn write_watch_loses_no_write_in_tight_take_loop() {
-    stress(dirty_page_upload::WriteWatchTracker::new(STRESS_LEN).unwrap(), Policy::TrackAll);
-    stress(dirty_page_upload::WriteWatchTracker::new(STRESS_LEN).unwrap(), stress_hot_cold());
+    stress(
+        dirty_page_upload::WriteWatchTracker::new(STRESS_LEN).unwrap(),
+        Policy::TrackAll,
+    );
+    stress(
+        dirty_page_upload::WriteWatchTracker::new(STRESS_LEN).unwrap(),
+        stress_hot_cold(),
+    );
 }

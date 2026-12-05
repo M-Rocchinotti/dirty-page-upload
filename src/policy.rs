@@ -80,7 +80,12 @@ impl HotCold {
             hot_frames_max: cfg.hot_frames_max.max(cfg.hot_frames_min.max(1)),
             ..cfg
         };
-        HotCold { cfg, page_size, pages: vec![PageState::default(); page_count], hot: Vec::new() }
+        HotCold {
+            cfg,
+            page_size,
+            pages: vec![PageState::default(); page_count],
+            hot: Vec::new(),
+        }
     }
 
     /// Hot pages, sorted.
@@ -119,7 +124,11 @@ impl HotCold {
                 continue;
             }
             let st = &mut self.pages[page];
-            st.streak = if st.last_dirty + 1 == now { st.streak + 1 } else { 1 };
+            st.streak = if st.last_dirty + 1 == now {
+                st.streak + 1
+            } else {
+                1
+            };
             st.last_dirty = now;
             let bounced = st.demoted_at != 0 && now - st.demoted_at <= u64::from(st.lifetime);
             if !(bounced || st.streak >= self.cfg.promote_after) {
@@ -151,7 +160,12 @@ mod tests {
 
     fn policy(promote_after: u32, min: u32, max: u32) -> HotCold {
         HotCold::new(
-            HotColdConfig { promote_after, hot_frames_min: min, hot_frames_max: max, max_hot_bytes: usize::MAX },
+            HotColdConfig {
+                promote_after,
+                hot_frames_min: min,
+                hot_frames_max: max,
+                max_hot_bytes: usize::MAX,
+            },
             16,
             4096,
         )
@@ -202,13 +216,21 @@ mod tests {
         // Quiet for longer than the lifetime: a single write does not promote.
         assert!(p.step(20, &[1]).promote.is_empty());
         assert_eq!(p.step(21, &[1]).promote, vec![1]);
-        assert_eq!(p.step(23, &[]).demote, vec![1], "lifetime back to the minimum");
+        assert_eq!(
+            p.step(23, &[]).demote,
+            vec![1],
+            "lifetime back to the minimum"
+        );
     }
 
     #[test]
     fn budget_caps_the_hot_set() {
         let mut p = HotCold::new(
-            HotColdConfig { promote_after: 1, max_hot_bytes: 2 * 4096, ..Default::default() },
+            HotColdConfig {
+                promote_after: 1,
+                max_hot_bytes: 2 * 4096,
+                ..Default::default()
+            },
             16,
             4096,
         );

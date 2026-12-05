@@ -51,14 +51,28 @@ impl Run {
 /// Writes one byte into `pages` (a fresh value each frame), then takes and
 /// uploads. `hot` pages are written every frame, `cold_per_frame` random
 /// other pages once.
-fn run<B: Backend>(backend: B, policy: Policy, hot: usize, cold_per_frame: usize, frames: usize) -> Run {
+fn run<B: Backend>(
+    backend: B,
+    policy: Policy,
+    hot: usize,
+    cold_per_frame: usize,
+    frames: usize,
+) -> Run {
     let page = backend.page_size();
     let pages = backend.page_count();
-    let mut t = Tracker::new(backend, TrackerConfig { policy, max_gap: 0, initial_full: false });
+    let mut t = Tracker::new(
+        backend,
+        TrackerConfig {
+            policy,
+            max_gap: 0,
+            initial_full: false,
+        },
+    );
     let mut sink = StagingSink::new();
     let mut rng = Rng(0x5EED_1234_ABCD_0001);
     let ptr = t.as_mut_ptr();
-    let (mut w, mut tk, mut up, mut f, mut r, mut b, mut h) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+    let (mut w, mut tk, mut up, mut f, mut r, mut b, mut h) =
+        (vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
     for frame in 0..frames + 1 {
         let t0 = Instant::now();
         let v = frame as u8 ^ 0x5A;
@@ -106,11 +120,23 @@ type MakeBackend = Box<dyn Fn() -> Box<dyn Backend>>;
 fn backends(len: usize) -> Vec<(&'static str, MakeBackend)> {
     let mut v: Vec<(&'static str, MakeBackend)> = Vec::new();
     #[cfg(windows)]
-    v.push(("write-watch", Box::new(move || Box::new(dirty_page_upload::WriteWatchTracker::new(len).unwrap()))));
+    v.push((
+        "write-watch",
+        Box::new(move || Box::new(dirty_page_upload::WriteWatchTracker::new(len).unwrap())),
+    ));
     #[cfg(any(windows, target_os = "linux", target_os = "android"))]
-    v.push(("guard", Box::new(move || Box::new(dirty_page_upload::GuardTracker::new(len).unwrap()))));
-    v.push(("hash", Box::new(move || Box::new(HashTracker::new(len, 4096, CompareMode::Hash).unwrap()))));
-    v.push(("compare", Box::new(move || Box::new(HashTracker::new(len, 4096, CompareMode::Exact).unwrap()))));
+    v.push((
+        "guard",
+        Box::new(move || Box::new(dirty_page_upload::GuardTracker::new(len).unwrap())),
+    ));
+    v.push((
+        "hash",
+        Box::new(move || Box::new(HashTracker::new(len, 4096, CompareMode::Hash).unwrap())),
+    ));
+    v.push((
+        "compare",
+        Box::new(move || Box::new(HashTracker::new(len, 4096, CompareMode::Exact).unwrap())),
+    ));
     v
 }
 
@@ -128,7 +154,10 @@ impl Backend for Dyn {
     fn page_size(&self) -> usize {
         self.0.page_size()
     }
-    fn collect(&mut self, out: &mut Vec<usize>) -> dirty_page_upload::Result<dirty_page_upload::Collected> {
+    fn collect(
+        &mut self,
+        out: &mut Vec<usize>,
+    ) -> dirty_page_upload::Result<dirty_page_upload::Collected> {
         self.0.collect(out)
     }
     fn set_untracked(&mut self, page: usize, untracked: bool) -> dirty_page_upload::Result<()> {
@@ -140,7 +169,10 @@ impl Backend for Dyn {
 }
 
 fn main() {
-    let args: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
+    let args: Vec<usize> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
     let mib = args.first().copied().unwrap_or(256);
     let frames = args.get(1).copied().unwrap_or(15);
     let len = mib << 20;
@@ -162,7 +194,11 @@ fn main() {
     let full = median(times);
     println!("## Whole-region copy every frame\n");
     println!("| copy | ms/frame | ns/page | GB/s |\n|---|---|---|---|");
-    println!("| {mib} MiB memcpy | {full:.2} | {:.1} | {:.1} |\n", full * 1e6 / pages as f64, len as f64 / full / 1e6);
+    println!(
+        "| {mib} MiB memcpy | {full:.2} | {:.1} | {:.1} |\n",
+        full * 1e6 / pages as f64,
+        len as f64 / full / 1e6
+    );
     drop((src, dst));
 
     // 2. Cost of asking, per region page, with 1 % of pages written.
@@ -186,7 +222,10 @@ fn main() {
     // 3. Hot/cold: a hot set written every frame plus a few cold writes.
     let hot = 2048.min(pages / 4);
     let cold = (pages / 1000).max(1);
-    let hc = Policy::HotCold(HotColdConfig { max_hot_bytes: 64 << 20, ..Default::default() });
+    let hc = Policy::HotCold(HotColdConfig {
+        max_hot_bytes: 64 << 20,
+        ..Default::default()
+    });
     println!("\n## Hot/cold policy: {hot} pages ({} MiB) written every frame + {cold} random cold pages\n", (hot * page) >> 20);
     println!("| backend | policy | write ms | take ms | upload ms | total ms | faults | hot pages | ranges | MiB copied |");
     println!("|---|---|---|---|---|---|---|---|---|---|");

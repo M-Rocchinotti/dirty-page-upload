@@ -8,7 +8,10 @@ pub struct Bitmap {
 
 impl Bitmap {
     pub fn new(bits: usize) -> Self {
-        Bitmap { words: vec![0; bits.div_ceil(64)], ones: 0 }
+        Bitmap {
+            words: vec![0; bits.div_ceil(64)],
+            ones: 0,
+        }
     }
 
     pub fn get(&self, i: usize) -> bool {

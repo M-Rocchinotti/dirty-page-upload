@@ -78,20 +78,35 @@ impl HashTracker {
     ///   race (undefined behaviour), not just a torn value. Writes between
     ///   those calls are fine; synchronize writers with `take` at a frame
     ///   boundary.
-    pub unsafe fn from_raw(ptr: *mut u8, len: usize, page_size: usize, mode: CompareMode) -> Result<Self> {
+    pub unsafe fn from_raw(
+        ptr: *mut u8,
+        len: usize,
+        page_size: usize,
+        mode: CompareMode,
+    ) -> Result<Self> {
         check_page_size(page_size)?;
         if ptr.is_null() || (ptr as usize) % 8 != 0 {
-            return Err(Error::InvalidArgument("ptr must be non-null and 8-byte aligned"));
+            return Err(Error::InvalidArgument(
+                "ptr must be non-null and 8-byte aligned",
+            ));
         }
         if len == 0 || len % page_size != 0 {
-            return Err(Error::InvalidArgument("len must be a non-zero multiple of page_size"));
+            return Err(Error::InvalidArgument(
+                "len must be a non-zero multiple of page_size",
+            ));
         }
         let mut t = HashTracker::build(Storage::Borrowed, ptr, len, page_size, mode);
         t.rebaseline_all();
         Ok(t)
     }
 
-    fn build(storage: Storage, ptr: *mut u8, len: usize, page_size: usize, mode: CompareMode) -> Self {
+    fn build(
+        storage: Storage,
+        ptr: *mut u8,
+        len: usize,
+        page_size: usize,
+        mode: CompareMode,
+    ) -> Self {
         let pages = len / page_size;
         HashTracker {
             _storage: storage,
@@ -116,7 +131,10 @@ impl HashTracker {
         // SAFETY: the region is valid, 8-byte aligned and page_size is a
         // multiple of 8 (checked at construction).
         unsafe {
-            std::slice::from_raw_parts(self.ptr.add(page * self.page_size).cast::<u64>(), self.page_size / 8)
+            std::slice::from_raw_parts(
+                self.ptr.add(page * self.page_size).cast::<u64>(),
+                self.page_size / 8,
+            )
         }
     }
 
@@ -154,7 +172,9 @@ impl HashTracker {
 
 fn check_page_size(page_size: usize) -> Result<()> {
     if !page_size.is_power_of_two() || page_size < 8 {
-        return Err(Error::InvalidArgument("page_size must be a power of two >= 8"));
+        return Err(Error::InvalidArgument(
+            "page_size must be a power of two >= 8",
+        ));
     }
     Ok(())
 }
@@ -168,7 +188,12 @@ fn hash_words(words: &[u64]) -> u64 {
     fn step(h: u64, w: u64) -> u64 {
         (h ^ w).wrapping_mul(K).rotate_left(29)
     }
-    let mut lanes = [0x243F_6A88_85A3_08D3u64, 0x1319_8A2E_0370_7344, 0xA409_3822_299F_31D0, 0x082E_FA98_EC4E_6C89];
+    let mut lanes = [
+        0x243F_6A88_85A3_08D3u64,
+        0x1319_8A2E_0370_7344,
+        0xA409_3822_299F_31D0,
+        0x082E_FA98_EC4E_6C89,
+    ];
     let mut chunks = words.chunks_exact(4);
     for c in &mut chunks {
         lanes[0] = step(lanes[0], c[0]);

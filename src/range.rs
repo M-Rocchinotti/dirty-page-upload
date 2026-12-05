@@ -53,7 +53,10 @@ pub fn pages_to_ranges(
     out: &mut Vec<DirtyRange>,
 ) -> CoalesceStats {
     out.clear();
-    debug_assert!(pages.windows(2).all(|w| w[0] < w[1]), "pages must be sorted and unique");
+    debug_assert!(
+        pages.windows(2).all(|w| w[0] < w[1]),
+        "pages must be sorted and unique"
+    );
     let mut stats = CoalesceStats::default();
     let mut iter = pages.iter().copied();
     let Some(first) = iter.next() else {
@@ -124,8 +127,18 @@ mod tests {
     #[test]
     fn adjacent_pages_merge_without_gap() {
         let (r, s) = ranges(&[3, 4, 5, 9], 0);
-        assert_eq!(r, vec![DirtyRange::new(3 * P, 3 * P), DirtyRange::new(9 * P, P)]);
-        assert_eq!(s, CoalesceStats { ranges: 2, bytes: 4 * P, gap_bytes: 0 });
+        assert_eq!(
+            r,
+            vec![DirtyRange::new(3 * P, 3 * P), DirtyRange::new(9 * P, P)]
+        );
+        assert_eq!(
+            s,
+            CoalesceStats {
+                ranges: 2,
+                bytes: 4 * P,
+                gap_bytes: 0
+            }
+        );
     }
 
     #[test]
@@ -133,11 +146,25 @@ mod tests {
         // pages 0 and 3: gap is pages 1..3 = 2 pages.
         let (r, s) = ranges(&[0, 3], 2 * P);
         assert_eq!(r, vec![DirtyRange::new(0, 4 * P)]);
-        assert_eq!(s, CoalesceStats { ranges: 1, bytes: 4 * P, gap_bytes: 2 * P });
+        assert_eq!(
+            s,
+            CoalesceStats {
+                ranges: 1,
+                bytes: 4 * P,
+                gap_bytes: 2 * P
+            }
+        );
 
         let (r, s) = ranges(&[0, 3], 2 * P - 1);
         assert_eq!(r.len(), 2);
-        assert_eq!(s, CoalesceStats { ranges: 2, bytes: 2 * P, gap_bytes: 0 });
+        assert_eq!(
+            s,
+            CoalesceStats {
+                ranges: 2,
+                bytes: 2 * P,
+                gap_bytes: 0
+            }
+        );
     }
 
     #[test]
@@ -159,11 +186,25 @@ mod tests {
         ];
         let s = coalesce(&mut v, 0);
         assert_eq!(v, vec![DirtyRange::new(0, 65), DirtyRange::new(100, 10)]);
-        assert_eq!(s, CoalesceStats { ranges: 2, bytes: 75, gap_bytes: 0 });
+        assert_eq!(
+            s,
+            CoalesceStats {
+                ranges: 2,
+                bytes: 75,
+                gap_bytes: 0
+            }
+        );
 
         let s = coalesce(&mut v, 35);
         assert_eq!(v, vec![DirtyRange::new(0, 110)]);
-        assert_eq!(s, CoalesceStats { ranges: 1, bytes: 110, gap_bytes: 35 });
+        assert_eq!(
+            s,
+            CoalesceStats {
+                ranges: 1,
+                bytes: 110,
+                gap_bytes: 35
+            }
+        );
     }
 
     #[test]

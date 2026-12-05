@@ -46,7 +46,10 @@ impl Mapping {
         if ptr == libc::MAP_FAILED {
             return Err(Error::last_os("mmap"));
         }
-        Ok(Mapping { ptr: ptr.cast(), len })
+        Ok(Mapping {
+            ptr: ptr.cast(),
+            len,
+        })
     }
 
     pub fn ptr(&self) -> *mut u8 {
@@ -64,7 +67,11 @@ impl Mapping {
     /// Makes `[offset, offset + len)` read-only (`true`) or read-write.
     pub fn protect(&self, offset: usize, len: usize, read_only: bool) -> Result<()> {
         debug_assert!(offset + len <= self.len);
-        let prot = if read_only { libc::PROT_READ } else { libc::PROT_READ | libc::PROT_WRITE };
+        let prot = if read_only {
+            libc::PROT_READ
+        } else {
+            libc::PROT_READ | libc::PROT_WRITE
+        };
         // SAFETY: the range lies inside our own mapping.
         let rc = unsafe { libc::mprotect(self.ptr.add(offset).cast(), len, prot) };
         if rc != 0 {
@@ -84,7 +91,13 @@ impl Drop for Mapping {
 fn unprotect_page(page: usize, size: usize, _modifiers: u32) -> bool {
     // SAFETY: called only for pages of a registered region, which stays mapped
     // while the handler runs. mprotect is a plain syscall.
-    unsafe { libc::mprotect(page as *mut libc::c_void, size, libc::PROT_READ | libc::PROT_WRITE) == 0 }
+    unsafe {
+        libc::mprotect(
+            page as *mut libc::c_void,
+            size,
+            libc::PROT_READ | libc::PROT_WRITE,
+        ) == 0
+    }
 }
 
 static mut PREVIOUS: MaybeUninit<libc::sigaction> = MaybeUninit::uninit();
@@ -138,7 +151,8 @@ pub fn install_fault_handler() -> Result<()> {
         // our handler can run.
         unsafe {
             let mut act: libc::sigaction = std::mem::zeroed();
-            let handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) = guard_handler;
+            let handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
+                guard_handler;
             act.sa_sigaction = handler as *const () as usize;
             act.sa_flags = libc::SA_SIGINFO | libc::SA_NODEFER;
             libc::sigemptyset(&mut act.sa_mask);
@@ -150,5 +164,8 @@ pub fn install_fault_handler() -> Result<()> {
         }
         Ok(())
     });
-    r.map_err(|code| Error::Os { op: "sigaction", code })
+    r.map_err(|code| Error::Os {
+        op: "sigaction",
+        code,
+    })
 }

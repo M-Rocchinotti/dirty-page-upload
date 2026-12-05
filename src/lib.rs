@@ -70,11 +70,11 @@ mod tracker;
 
 pub mod backend;
 
-pub use backend::{Backend, Collected, CompareMode, HashTracker};
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 pub use backend::GuardTracker;
 #[cfg(windows)]
 pub use backend::WriteWatchTracker;
+pub use backend::{Backend, Collected, CompareMode, HashTracker};
 pub use error::{Error, Result};
 pub use policy::HotColdConfig;
 pub use range::{coalesce, pages_to_ranges, CoalesceStats, DirtyRange};

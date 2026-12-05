@@ -45,7 +45,13 @@ impl GuardTracker {
     /// dirty ranges, never for the bytes.
     #[cfg(windows)]
     pub fn new_write_combined(len: usize) -> Result<Self> {
-        Self::with_options(len, AllocOptions { write_combined: true, ..Default::default() })
+        Self::with_options(
+            len,
+            AllocOptions {
+                write_combined: true,
+                ..Default::default()
+            },
+        )
     }
 
     fn with_options(len: usize, opts: AllocOptions) -> Result<Self> {
@@ -63,7 +69,12 @@ impl GuardTracker {
         // protect fails, `reg` is dropped (unregistered) before `mapping` is
         // unmapped, because locals drop in reverse order of declaration.
         mapping.protect(0, len, true)?;
-        Ok(GuardTracker { reg, mapping, page_size, untracked: Bitmap::new(len / page_size) })
+        Ok(GuardTracker {
+            reg,
+            mapping,
+            page_size,
+            untracked: Bitmap::new(len / page_size),
+        })
     }
 
     fn state(&self) -> &GuardState {
@@ -77,7 +88,8 @@ impl GuardTracker {
 
     /// Re-protects a run of pages.
     fn protect_run(&self, first: usize, count: usize) -> Result<()> {
-        self.mapping.protect(first * self.page_size, count * self.page_size, true)
+        self.mapping
+            .protect(first * self.page_size, count * self.page_size, true)
     }
 }
 
@@ -153,7 +165,8 @@ impl Backend for GuardTracker {
             return Ok(());
         }
         let result = if untracked {
-            self.mapping.protect(page * self.page_size, self.page_size, false)
+            self.mapping
+                .protect(page * self.page_size, self.page_size, false)
         } else {
             // Clear a stale bit first, then protect (same order as collect).
             let st = self.state();

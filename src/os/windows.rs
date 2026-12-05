@@ -62,13 +62,21 @@ impl Mapping {
         if opts.write_watch {
             kind |= MEM_WRITE_WATCH;
         }
-        let modifiers = if opts.write_combined { PAGE_WRITECOMBINE } else { 0 };
+        let modifiers = if opts.write_combined {
+            PAGE_WRITECOMBINE
+        } else {
+            0
+        };
         // SAFETY: a fresh allocation at a system-chosen address.
         let ptr = unsafe { VirtualAlloc(std::ptr::null(), len, kind, PAGE_READWRITE | modifiers) };
         if ptr.is_null() {
             return Err(Error::last_os("VirtualAlloc"));
         }
-        Ok(Mapping { ptr: ptr.cast(), len, modifiers })
+        Ok(Mapping {
+            ptr: ptr.cast(),
+            len,
+            modifiers,
+        })
     }
 
     pub fn ptr(&self) -> *mut u8 {
@@ -83,11 +91,20 @@ impl Mapping {
     /// Keeps the write-combine modifier the mapping was created with.
     pub fn protect(&self, offset: usize, len: usize, read_only: bool) -> Result<()> {
         debug_assert!(offset + len <= self.len);
-        let base = if read_only { PAGE_READONLY } else { PAGE_READWRITE };
+        let base = if read_only {
+            PAGE_READONLY
+        } else {
+            PAGE_READWRITE
+        };
         let mut old = 0;
         // SAFETY: the range lies inside our own committed allocation.
         let ok = unsafe {
-            VirtualProtect(self.ptr.add(offset).cast(), len, base | self.modifiers, &mut old)
+            VirtualProtect(
+                self.ptr.add(offset).cast(),
+                len,
+                base | self.modifiers,
+                &mut old,
+            )
         };
         if ok == 0 {
             return Err(Error::last_os("VirtualProtect"));
@@ -99,7 +116,12 @@ impl Mapping {
     /// since the last reset, and resets them. Writes the page addresses into
     /// `buf` and returns how many there are. `buf` must hold at least
     /// `len / page_size` entries so a single call is always complete.
-    pub fn take_write_watch(&self, offset: usize, len: usize, buf: &mut [*mut c_void]) -> Result<usize> {
+    pub fn take_write_watch(
+        &self,
+        offset: usize,
+        len: usize,
+        buf: &mut [*mut c_void],
+    ) -> Result<usize> {
         debug_assert!(buf.len() >= len / page_size());
         let mut count = buf.len();
         let mut granularity = 0u32;
@@ -153,7 +175,14 @@ fn unprotect_page(page: usize, size: usize, modifiers: u32) -> bool {
     let mut old = 0;
     // SAFETY: called only for pages of a region in the guard registry, which
     // stays mapped while the handler runs (see `guard_registry`).
-    unsafe { VirtualProtect(page as *const c_void, size, PAGE_READWRITE | modifiers, &mut old) != 0 }
+    unsafe {
+        VirtualProtect(
+            page as *const c_void,
+            size,
+            PAGE_READWRITE | modifiers,
+            &mut old,
+        ) != 0
+    }
 }
 
 /// The vectored exception handler. It only acts on write faults whose address
@@ -189,6 +218,9 @@ pub fn install_fault_handler() -> Result<()> {
     if ok {
         Ok(())
     } else {
-        Err(Error::Os { op: "AddVectoredExceptionHandler", code: 0 })
+        Err(Error::Os {
+            op: "AddVectoredExceptionHandler",
+            code: 0,
+        })
     }
 }

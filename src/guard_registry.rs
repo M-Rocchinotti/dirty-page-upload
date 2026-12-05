@@ -86,7 +86,10 @@ pub fn register(state: GuardState) -> crate::Result<Registration> {
     let ptr = Box::into_raw(Box::new(state));
     for (i, slot) in SLOTS.iter().enumerate() {
         if slot.compare_exchange(NULL, ptr, SeqCst, SeqCst).is_ok() {
-            return Ok(Registration { slot: i, state: ptr });
+            return Ok(Registration {
+                slot: i,
+                state: ptr,
+            });
         }
     }
     // SAFETY: `ptr` was never published.
@@ -123,7 +126,11 @@ pub fn handle_write_fault(addr: usize, unprotect: fn(usize, usize, u32) -> bool)
         // writes: set bit, collect clears it and protects, unprotect, the
         // write lands after the caller's copy on a writable page with bit 0,
         // and it is never reported.
-        handled = unprotect(st.base + (page << st.page_shift), page_size, st.os_modifiers);
+        handled = unprotect(
+            st.base + (page << st.page_shift),
+            page_size,
+            st.os_modifiers,
+        );
         st.dirty[page / 64].fetch_or(1u64 << (page % 64), SeqCst);
         st.faults.fetch_add(1, SeqCst);
         break;

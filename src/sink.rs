@@ -22,7 +22,11 @@ impl<'a> RegionView<'a> {
     /// # Safety
     /// `ptr` must be valid for reads of `len` bytes for `'a`.
     pub(crate) unsafe fn new(ptr: *const u8, len: usize) -> Self {
-        RegionView { ptr, len, _borrow: PhantomData }
+        RegionView {
+            ptr,
+            len,
+            _borrow: PhantomData,
+        }
     }
 
     /// Start of the region.
@@ -41,11 +45,15 @@ impl<'a> RegionView<'a> {
             return Err(Error::InvalidArgument("range outside the region"));
         }
         if dst.len() != range.len {
-            return Err(Error::InvalidArgument("destination length differs from range length"));
+            return Err(Error::InvalidArgument(
+                "destination length differs from range length",
+            ));
         }
         // SAFETY: the range is inside the region (checked) and `dst` is a
         // distinct, exclusively borrowed buffer of the same length.
-        unsafe { std::ptr::copy_nonoverlapping(self.ptr.add(range.offset), dst.as_mut_ptr(), range.len) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.ptr.add(range.offset), dst.as_mut_ptr(), range.len)
+        };
         Ok(())
     }
 }
@@ -78,7 +86,11 @@ pub struct StagingSink {
 impl StagingSink {
     /// A sink with no alignment between packed ranges.
     pub fn new() -> Self {
-        StagingSink { staging: Vec::new(), copies: Vec::new(), align: 1 }
+        StagingSink {
+            staging: Vec::new(),
+            copies: Vec::new(),
+            align: 1,
+        }
     }
 
     /// A sink that starts every packed range at a multiple of `align`
@@ -87,7 +99,10 @@ impl StagingSink {
         if !align.is_power_of_two() {
             return Err(Error::InvalidArgument("alignment must be a power of two"));
         }
-        Ok(StagingSink { align, ..Self::new() })
+        Ok(StagingSink {
+            align,
+            ..Self::new()
+        })
     }
 
     /// Packed bytes of the last upload.
@@ -122,7 +137,11 @@ impl UploadSink for StagingSink {
             let src_offset = self.staging.len().next_multiple_of(align);
             self.staging.resize(src_offset + r.len, 0);
             region.copy_to(r, &mut self.staging[src_offset..])?;
-            self.copies.push(BufferCopy { src_offset, dst_offset: r.offset, len: r.len });
+            self.copies.push(BufferCopy {
+                src_offset,
+                dst_offset: r.offset,
+                len: r.len,
+            });
         }
         Ok(())
     }
@@ -138,10 +157,22 @@ mod tests {
         // SAFETY: `src` outlives the view.
         let view = unsafe { RegionView::new(src.as_ptr(), src.len()) };
         let mut sink = StagingSink::with_alignment(16).unwrap();
-        sink.upload(&view, &[DirtyRange::new(2, 3), DirtyRange::new(40, 5)]).unwrap();
+        sink.upload(&view, &[DirtyRange::new(2, 3), DirtyRange::new(40, 5)])
+            .unwrap();
         assert_eq!(
             sink.copies(),
-            &[BufferCopy { src_offset: 0, dst_offset: 2, len: 3 }, BufferCopy { src_offset: 16, dst_offset: 40, len: 5 }]
+            &[
+                BufferCopy {
+                    src_offset: 0,
+                    dst_offset: 2,
+                    len: 3
+                },
+                BufferCopy {
+                    src_offset: 16,
+                    dst_offset: 40,
+                    len: 5
+                }
+            ]
         );
         assert_eq!(&sink.staging()[..3], &[2, 3, 4]);
         assert_eq!(&sink.staging()[16..21], &[40, 41, 42, 43, 44]);

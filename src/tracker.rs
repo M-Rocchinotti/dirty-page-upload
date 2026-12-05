@@ -31,7 +31,11 @@ pub struct TrackerConfig {
 
 impl Default for TrackerConfig {
     fn default() -> Self {
-        TrackerConfig { policy: Policy::TrackAll, max_gap: 0, initial_full: true }
+        TrackerConfig {
+            policy: Policy::TrackAll,
+            max_gap: 0,
+            initial_full: true,
+        }
     }
 }
 
@@ -114,7 +118,9 @@ impl<B: Backend> Tracker<B> {
     pub fn new(backend: B, config: TrackerConfig) -> Self {
         let hot_cold = match config.policy {
             Policy::TrackAll => None,
-            Policy::HotCold(cfg) => Some(HotCold::new(cfg, backend.page_count(), backend.page_size())),
+            Policy::HotCold(cfg) => {
+                Some(HotCold::new(cfg, backend.page_count(), backend.page_size()))
+            }
         };
         Tracker {
             backend,
@@ -171,7 +177,9 @@ impl<B: Backend> Tracker<B> {
         self.check(offset, data.len())?;
         // SAFETY: in bounds (checked); `data` cannot alias the region because
         // the region is never handed out as a Rust slice.
-        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.as_mut_ptr().add(offset), data.len()) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(data.as_ptr(), self.as_mut_ptr().add(offset), data.len())
+        };
         Ok(())
     }
 
@@ -207,7 +215,10 @@ impl<B: Backend> Tracker<B> {
     pub fn take(&mut self) -> Result<Frame<'_>> {
         let frame = self.frame;
         self.frame += 1;
-        let mut stats = FrameStats { frame, ..Default::default() };
+        let mut stats = FrameStats {
+            frame,
+            ..Default::default()
+        };
 
         self.dirty.clear();
         stats.faults = self.backend.collect(&mut self.dirty)?.faults;
@@ -238,7 +249,12 @@ impl<B: Backend> Tracker<B> {
             self.pages.extend(0..self.backend.page_count());
         }
 
-        let c = pages_to_ranges(&self.pages, self.backend.page_size(), self.config.max_gap, &mut self.ranges);
+        let c = pages_to_ranges(
+            &self.pages,
+            self.backend.page_size(),
+            self.config.max_gap,
+            &mut self.ranges,
+        );
         stats.ranges = c.ranges;
         stats.bytes = c.bytes;
         stats.gap_bytes = c.gap_bytes;
@@ -251,7 +267,11 @@ impl<B: Backend> Tracker<B> {
 
         // SAFETY: the backend keeps the region valid while `self` is borrowed.
         let region = unsafe { RegionView::new(self.backend.as_ptr(), self.backend.len_bytes()) };
-        Ok(Frame { ranges: &self.ranges, stats, region })
+        Ok(Frame {
+            ranges: &self.ranges,
+            stats,
+            region,
+        })
     }
 
     /// `take` followed by `sink.upload` of the frame's ranges.
