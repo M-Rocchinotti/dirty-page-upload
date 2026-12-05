@@ -17,9 +17,9 @@ use crate::{Error, Result};
 
 /// Dirty tracking by write-protecting pages and catching the faults.
 pub struct GuardTracker {
-    // Field order matters for drop: the registration is removed in `Drop`
-    // before `mapping` is unmapped.
-    reg: Option<Registration>,
+    // Field order matters for drop: fields drop in declaration order, so the
+    // registration is removed before `mapping` is unmapped.
+    reg: Registration,
     mapping: Mapping,
     page_size: usize,
     untracked: Bitmap,
@@ -33,7 +33,16 @@ impl GuardTracker {
     }
 
     /// Like [`new`](Self::new) but the memory is write-combined
-    /// (`PAGE_WRITECOMBINE`). Writes stream fast, CPU reads are very slow.
+    /// (`PAGE_WRITECOMBINE`). Writes stream fast, CPU reads are very slow
+    /// (about 44 times slower than normal memory in the README benchmark).
+    ///
+    /// Do not feed such a region to [`Tracker::take_into`](crate::Tracker::take_into),
+    /// [`StagingSink`](crate::StagingSink) or [`RegionView::copy_to`](crate::RegionView::copy_to):
+    /// they read the dirty bytes on the CPU every frame, which is exactly the
+    /// slow path. It is only useful when the memory itself is what the GPU
+    /// reads (for example a mapped upload heap you write once per frame) and
+    /// you use [`Tracker::take`](crate::Tracker::take) only for the list of
+    /// dirty ranges, never for the bytes.
     #[cfg(windows)]
     pub fn new_write_combined(len: usize) -> Result<Self> {
         Self::with_options(len, AllocOptions { write_combined: true, ..Default::default() })
@@ -50,13 +59,20 @@ impl GuardTracker {
         let state = GuardState::new(mapping.ptr() as usize, len, page_size, mapping.modifiers());
         let reg = guard_registry::register(state)?;
         // Register first, then protect: a fault can only happen after the
-        // protect, and by then the handler can find the region.
+        // protect, and by then the handler can find the region. If the
+        // protect fails, `reg` is dropped (unregistered) before `mapping` is
+        // unmapped, because locals drop in reverse order of declaration.
         mapping.protect(0, len, true)?;
-        Ok(GuardTracker { reg: Some(reg), mapping, page_size, untracked: Bitmap::new(len / page_size) })
+        Ok(GuardTracker { reg, mapping, page_size, untracked: Bitmap::new(len / page_size) })
     }
 
     fn state(&self) -> &GuardState {
-        self.reg.as_ref().expect("registered until drop").state()
+        self.reg.state()
+    }
+
+    /// Sets the dirty bit of `page` again, so a later collect reports it.
+    fn remark(&self, page: usize) {
+        self.state().dirty[page / 64].fetch_or(1u64 << (page % 64), SeqCst);
     }
 
     /// Re-protects a run of pages.
@@ -89,7 +105,9 @@ impl Backend for GuardTracker {
         // Order per page: clear the bit, then re-protect. A write between the
         // two does not fault, but it is older than the caller's copy, which
         // runs after we return. A write after the protect faults and sets the
-        // bit again for the next collect.
+        // bit again for the next collect. This relies on the handler making
+        // the page writable *before* it sets the bit: a page that is writable
+        // with its bit at 0 would never be reported again.
         for (w, word) in st.dirty.iter().enumerate() {
             let mut bits = word.swap(0, SeqCst);
             while bits != 0 {
@@ -111,7 +129,17 @@ impl Backend for GuardTracker {
             while i + n < out.len() && out[i + n] == first + n {
                 n += 1;
             }
-            self.protect_run(first, n)?;
+            if let Err(e) = self.protect_run(first, n) {
+                // The caller gets no page list, so none of these pages will
+                // be copied. Mark them all dirty again so the next collect
+                // reports them (and retries the protect).
+                for &page in &out[start..] {
+                    self.remark(page);
+                }
+                out.truncate(start);
+                st.faults.fetch_add(faults, SeqCst);
+                return Err(e);
+            }
             i += n;
         }
         Ok(Collected { faults })
@@ -124,26 +152,27 @@ impl Backend for GuardTracker {
         if self.untracked.set(page, untracked) == untracked {
             return Ok(());
         }
-        if untracked {
+        let result = if untracked {
             self.mapping.protect(page * self.page_size, self.page_size, false)
         } else {
             // Clear a stale bit first, then protect (same order as collect).
             let st = self.state();
             st.dirty[page / 64].fetch_and(!(1u64 << (page % 64)), SeqCst);
-            self.protect_run(page, 1)
+            let r = self.protect_run(page, 1);
+            if r.is_err() {
+                // The page may still be writable; keep it reported.
+                self.remark(page);
+            }
+            r
+        };
+        if result.is_err() {
+            // Keep the bitmap in step with the page protection.
+            self.untracked.set(page, !untracked);
         }
+        result
     }
 
     fn untracked_count(&self) -> usize {
         self.untracked.count()
-    }
-}
-
-impl Drop for GuardTracker {
-    fn drop(&mut self) {
-        if let Some(reg) = self.reg.take() {
-            guard_registry::unregister(reg);
-        }
-        // `mapping` is unmapped after this, when no handler can reach it.
     }
 }
