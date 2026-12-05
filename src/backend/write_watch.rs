@@ -38,7 +38,16 @@ impl WriteWatchTracker {
         Self::with_options(len, false)
     }
 
-    /// Like [`new`](Self::new) but write-combined.
+    /// Like [`new`](Self::new) but write-combined (`PAGE_WRITECOMBINE`).
+    /// Writes stream fast, CPU reads are very slow (about 44 times slower
+    /// than normal memory in the README benchmark).
+    ///
+    /// Do not feed such a region to [`Tracker::take_into`](crate::Tracker::take_into),
+    /// [`StagingSink`](crate::StagingSink) or [`RegionView::copy_to`](crate::RegionView::copy_to):
+    /// they read the dirty bytes on the CPU every frame, which is exactly the
+    /// slow path. It is only useful when the memory itself is what the GPU
+    /// reads and you use [`Tracker::take`](crate::Tracker::take) only for the
+    /// list of dirty ranges, never for the bytes.
     pub fn new_write_combined(len: usize) -> Result<Self> {
         Self::with_options(len, true)
     }

@@ -29,6 +29,10 @@ enum Storage {
 }
 
 /// Dirty tracking by hashing or comparing page contents.
+///
+/// Unlike the write-watch and guard backends, this one reads every tracked
+/// page during [`Backend::collect`], so writers must be quiescent while
+/// [`Tracker::take`](crate::Tracker::take) runs (see [`HashTracker::from_raw`]).
 pub struct HashTracker {
     _storage: Storage,
     ptr: *mut u8,
@@ -67,10 +71,13 @@ impl HashTracker {
     /// * `ptr` must be valid for reads and writes of `len` bytes, 8-byte
     ///   aligned, for the whole lifetime of the tracker.
     /// * `len` must be a non-zero multiple of `page_size`.
-    ///
-    /// Other code may keep writing to the memory. Reads that race with such
-    /// writes may see torn values; the page is then reported again on the next
-    /// collect once its contents settle.
+    /// * No other code (thread, process, device or the OS) may write to the
+    ///   memory while this function, [`Backend::collect`] or
+    ///   [`Tracker::take`](crate::Tracker::take) runs. Those calls read the
+    ///   pages through shared slices, and a concurrent write would be a data
+    ///   race (undefined behaviour), not just a torn value. Writes between
+    ///   those calls are fine; synchronize writers with `take` at a frame
+    ///   boundary.
     pub unsafe fn from_raw(ptr: *mut u8, len: usize, page_size: usize, mode: CompareMode) -> Result<Self> {
         check_page_size(page_size)?;
         if ptr.is_null() || (ptr as usize) % 8 != 0 {

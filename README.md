@@ -11,15 +11,15 @@ These are lessons from optimizing a large D3D12 renderer / translation layer tha
 - **Asking which pages were written costs time per byte walked, not per page found.** The kernel write-watch query cost about 1.18 µs per MB walked, plus 3.6 µs per query, plus 0.24 µs per page found (MEASURED, linear fit). Guarding the cold pages cut the memory walked per frame from about 1.9 GB to about 0.36 GB (MEASURED).
 - **Page faults have a real cost, so hot pages must not be guarded.** An earlier attempt guarded everything and paid about 3.7 ms per frame in faults on the writing threads (MEASURED). In that workload only 5.5 % of the walked memory was hot, and about 1.3 blocks per frame turned from cold to hot (MEASURED). So guarding the cold part is cheap and guarding the hot part is not. On the test PC, a guard fault costs about 1.7 µs per written page (MEASURED here).
 - **Bytes per frame matter more than copy calls.** Copy time fit 2.79 ms + 0.155 ms per MB per frame (MEASURED). Merging nearby ranges helps only while the extra gap bytes stay small. That is why this crate reports bytes and calls side by side.
-- **Write-combined memory is fast to write but very slow to read back on the CPU.** On the test PC, reading 64 MiB took 175 ms from write-combined memory and 4 ms from normal memory, 44 times slower (MEASURED here). Never hash, compare or read back write-combined memory.
+- **Write-combined memory is fast to write but very slow to read back on the CPU.** On the test PC, reading 64 MiB took 175 ms from write-combined memory and 4 ms from normal memory, 44 times slower (MEASURED here). Never hash, compare or read back write-combined memory. The `new_write_combined` constructors exist for the benchmark and for regions the GPU reads directly; do not pass such a region through `take_into` or `StagingSink`, which read the dirty bytes on the CPU.
 
 ## Features
 
 - **`Tracker`**: one `take()` per frame returns the byte ranges written since the last `take()`, already merged.
 - **Four backends behind one `Backend` trait:**
   - **`WriteWatchTracker`** (Windows): a region allocated with `MEM_WRITE_WATCH`, queried with `GetWriteWatch` and reset in the same call. Writers pay little. A query only walks runs of tracked pages.
-  - **`GuardTracker`** (Windows, Linux, Android): tracked pages are read-only. The first write faults, and a process-wide vectored exception handler (`SIGSEGV` handler on Linux) records the page and makes it writable. The handler only touches regions it owns.
-  - **`HashTracker`**, `CompareMode::Hash` (portable): a 64-bit hash per page. It works on memory you do not own (`HashTracker::from_raw`). Any single-word change is always detected.
+  - **`GuardTracker`** (Windows, Linux, Android): tracked pages are read-only. The first write faults, and a process-wide vectored exception handler (`SIGSEGV` handler on Linux) records the page and makes it writable. The handler only touches regions it owns. Only user-mode CPU stores may write a guarded region (see [Troubleshooting](#troubleshooting)).
+  - **`HashTracker`**, `CompareMode::Hash` (portable): a 64-bit hash per page. It works on memory you do not own (`HashTracker::from_raw`). Any single-word change is always detected. Writers must be quiescent while `take()` runs.
   - **`HashTracker`**, `CompareMode::Exact` (portable): a full shadow copy, exact.
 - **`Policy::HotCold`**: pages written in recent frames turn hot. A hot page is untracked (no fault, no hashing, no reset) and copied whole every frame. Cold pages stay tracked. Promotion and demotion use hysteresis:
   - a cold page turns hot after N consecutive written frames;
@@ -79,38 +79,56 @@ No environment variables, files or network access are used.
 
 ## Usage
 
-```rust
+```rust,no_run
 use dirty_page_upload::{
     HotColdConfig, Policy, StagingSink, Tracker, TrackerConfig, WriteWatchTracker,
 };
 
-let backend = WriteWatchTracker::new(256 << 20)?;          // 256 MiB, zeroed
-let mut tracker = Tracker::new(backend, TrackerConfig {
-    policy: Policy::HotCold(HotColdConfig::default()),
-    max_gap: 64 << 10,
-    initial_full: true,
-});
-let mut sink = StagingSink::with_alignment(16)?;
+fn main() -> dirty_page_upload::Result<()> {
+    let backend = WriteWatchTracker::new(256 << 20)?; // 256 MiB, zeroed
+    let mut tracker = Tracker::new(backend, TrackerConfig {
+        policy: Policy::HotCold(HotColdConfig::default()),
+        max_gap: 64 << 10,
+        initial_full: true,
+    });
+    let mut sink = StagingSink::with_alignment(16)?;
 
-loop {
-    // Writers fill the region through tracker.as_mut_ptr() (any thread),
-    // or tracker.write(offset, bytes) / tracker.fill(offset, len, byte).
-    let stats = tracker.take_into(&mut sink)?;
-    // Copy sink.staging() into a mapped upload buffer, then for each entry of
-    // sink.copies(): CopyBufferRegion(dst, c.dst_offset, upload, c.src_offset, c.len).
-    println!("{} copies, {} bytes, {} hot pages, {} faults",
-             stats.ranges, stats.bytes, stats.hot_pages, stats.faults);
+    loop {
+        // Writers fill the region through tracker.as_mut_ptr() (any thread,
+        // user-mode CPU stores), or tracker.write(offset, bytes) /
+        // tracker.fill(offset, len, byte).
+        let stats = tracker.take_into(&mut sink)?;
+        // Copy sink.staging() into a mapped upload buffer, then for each entry of
+        // sink.copies(): CopyBufferRegion(dst, c.dst_offset, upload, c.src_offset, c.len).
+        println!("{} copies, {} bytes, {} hot pages, {} faults",
+                 stats.ranges, stats.bytes, stats.hot_pages, stats.faults);
+    }
 }
 ```
 
-The portable backend works on memory you already have:
+The portable backend works on memory you already have. Writers must not write while `take()` runs (see [Troubleshooting](#troubleshooting)):
 
 ```rust
-use dirty_page_upload::{CompareMode, HashTracker, Tracker, TrackerConfig};
+use dirty_page_upload::{CompareMode, HashTracker, StagingSink, Tracker, TrackerConfig};
 
-// SAFETY: `buf` outlives the tracker, is 8-byte aligned and a multiple of 4096 bytes.
-let backend = unsafe { HashTracker::from_raw(buf.as_mut_ptr(), buf.len(), 4096, CompareMode::Hash)? };
-let mut tracker = Tracker::new(backend, TrackerConfig::default());
+fn main() -> dirty_page_upload::Result<()> {
+    // A Vec<u64> guarantees the 8-byte alignment that from_raw checks.
+    let mut words = vec![0u64; 1 << 18]; // 2 MiB
+    let len = words.len() * 8;
+    let buf = words.as_mut_ptr().cast::<u8>();
+
+    // SAFETY: `words` outlives the tracker, `buf` is 8-byte aligned, `len` is a
+    // multiple of 4096, and nothing writes to it while take() runs.
+    let backend = unsafe { HashTracker::from_raw(buf, len, 4096, CompareMode::Hash)? };
+    let mut tracker = Tracker::new(backend, TrackerConfig::default());
+    let mut sink = StagingSink::new();
+
+    tracker.take_into(&mut sink)?; // first frame: everything
+    tracker.write(5000, b"hello")?;
+    let stats = tracker.take_into(&mut sink)?;
+    assert_eq!((stats.ranges, stats.bytes), (1, 4096)); // only page 1
+    Ok(())
+}
 ```
 
 ### D3D12 example (real output on the test PC)
@@ -134,9 +152,11 @@ Frame 0 uploads everything. From frame 1 on, only the 8 KiB hot area and two sca
 $ cargo test
 test result: ok. 19 passed; 0 failed   (unit tests: coalescing, policy, hash, sink, bitmap)
 test result: ok. 7 passed; 0 failed    (tests/backends.rs: every backend)
-test result: ok. 2 passed; 0 failed    (tests/threads.rs: 4 writer threads, write-watch and guard)
-test result: ok. 2 passed; 0 failed    (doc tests)
+test result: ok. 4 passed; 0 failed    (tests/threads.rs: writer threads, write-watch and guard)
+test result: ok. 4 passed; 0 failed    (doc tests, including the README examples)
 ```
+
+`cargo test` builds with `opt-level = 3` (`[profile.test]` in `Cargo.toml`; debug assertions stay on), because the stress tests need millions of `take()` calls per second to hit the race windows they check. `tests/threads.rs` takes about 3 s.
 
 What the tests check:
 
@@ -146,7 +166,10 @@ What the tests check:
   - gap merging is counted correctly;
   - hot/cold transitions happen on the expected frames;
   - a CPU mirror fed only by the uploaded ranges stays byte-identical to the region over 60 random frames, under both policies.
-- `tests/threads.rs` runs 4 threads that write while the main thread takes frames. After the writers stop, one last frame must make the mirror identical to the region, so no write is lost between takes.
+- `tests/threads.rs` runs threads that write while the main thread takes frames. After the writers stop, one last frame must make the mirror identical to the region, so no write is lost between takes:
+  - 4 writers on a 4 MiB region, 300 frames;
+  - a stress variant: 8 writers on random pages of a 1 MiB region and a tight take loop for 1.5 s per case, under both policies. This one keeps the window between a guard fault and the next `take` open millions of times. It caught a real bug before release (see [CHANGELOG.md](CHANGELOG.md)).
+- The README examples are compiled as doctests (on Windows).
 
 ### Benchmarks
 
@@ -185,7 +208,7 @@ The hot/cold policy with 2048 pages (8 MiB) written every frame plus 65 random c
 What the table shows:
 
 - With guard pages, hot/cold removes 2048 of the 2113 faults per frame and cuts the total from 3.9 ms to 0.85 ms.
-- With write-watch, untracked hot pages are never reset, so their writes stop paying the first-write cost: 2.05 ms drops to 0.95 ms.
+- With write-watch, untracked hot pages are not reset, so their writes stop paying the first-write cost: 2.05 ms drops to 0.95 ms. One exception: an untracked gap of up to 16 pages between two tracked runs is queried (and reset) with them, because one wider query is cheaper than two. Hot pages in such short gaps still pay the first-write cost. In this bench the hot area is 2048 contiguous pages, so that does not happen.
 - The hash backends gain almost nothing here, because hashing the 248 MiB of cold pages dominates.
 
 Coalescing 65 scattered dirty pages plus 81 clusters of 4 pages (every other page dirty):
@@ -232,6 +255,9 @@ Reading 64 MiB back on the CPU:
 - **A debugger stops on access violations with the guard backend.** Those are the guard faults. The handler resolves them and execution continues. If your debugger breaks on first-chance access violations, turn that off or continue past them.
 - **`Error::TooManyRegions`.** At most 64 `GuardTracker`s can live at once in a process. Drop the old ones, or use one larger region.
 - **Hot/cold does not help with `HashTracker`.** Hashing cost is proportional to the cold pages, which are most of the region. Use the write-watch or guard backend for large regions, and the hash backend for memory you do not control.
+- **`ReadFile`, `recv` or a driver fails with `ERROR_NOACCESS` / `EFAULT` (or writes only part of the data) into a `GuardTracker` region.** Kernel-mode writes to a protected page do not raise a user-mode fault, so the guard handler never runs and the call fails instead of being tracked. With `GuardTracker`, only user-mode CPU stores may write the region. Use `WriteWatchTracker` for OS or driver writes, or read into a bounce buffer and copy from there.
+- **Writing from other threads with `HashTracker`.** `take()` reads every tracked page, so a concurrent write is a data race. Stop or synchronize writers around `take()`. The write-watch and guard backends allow writes at any time.
+- **Very slow `take_into` on a `new_write_combined` region.** CPU reads from write-combined memory are about 44 times slower. Use normal memory for anything the CPU reads back.
 - **Uploaded data is occasionally torn.** A writer changed the bytes while they were being copied. The page is reported again on the next `take()`, so the GPU catches up one frame later. If you need a consistent snapshot, synchronize writers with the `take()` at a frame boundary.
 - **Large `bytes` with few `ranges`.** `max_gap` is too large. Compare `gap_bytes` with `bytes` in `FrameStats` and lower it.
 

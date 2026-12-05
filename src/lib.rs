@@ -34,12 +34,21 @@
 //!
 //! # Safety and threading
 //!
-//! * Writers on other threads write through [`Tracker::as_mut_ptr`]. A write
+//! * With [`WriteWatchTracker`] and [`GuardTracker`], writers on other
+//!   threads may write through [`Tracker::as_mut_ptr`] at any time. A write
 //!   that races with [`Tracker::take`] is reported by that `take` or by the
 //!   next one, provided the upload reads the bytes after `take` returns (which
 //!   the frame's `region` view and [`Tracker::take_into`] do). Bytes being
 //!   written *while* they are copied can be torn; they are copied again next
 //!   frame. Synchronize at a frame boundary if you need a consistent snapshot.
+//! * With [`HashTracker`], writers must be quiescent while `take` runs: it
+//!   reads every tracked page, and a concurrent write is a data race. Write
+//!   between takes.
+//! * With [`GuardTracker`], only user-mode CPU stores may write the region.
+//!   A kernel-mode write (`ReadFile`, `recv`, a driver, another process via
+//!   `WriteProcessMemory`) to a protected page does not raise a catchable
+//!   fault: the call fails (`ERROR_NOACCESS`, `EFAULT`) or writes partially.
+//!   Use [`WriteWatchTracker`] or a bounce buffer for OS or driver writes.
 //! * The guard backend installs one process-wide fault handler (a vectored
 //!   exception handler on Windows, a `SIGSEGV` handler on Linux). It acts only
 //!   on write faults inside regions owned by a live [`GuardTracker`] and passes
@@ -71,6 +80,13 @@ pub use policy::HotColdConfig;
 pub use range::{coalesce, pages_to_ranges, CoalesceStats, DirtyRange};
 pub use sink::{BufferCopy, RegionView, StagingSink, UploadSink};
 pub use tracker::{Frame, FrameStats, Policy, Totals, Tracker, TrackerConfig};
+
+// Compiles (and runs, unless marked `no_run`) the Rust examples in README.md
+// as doctests. Windows only, because the first example uses the write-watch
+// backend.
+#[cfg(all(doctest, windows))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
 
 /// The OS page size, or 4096 on platforms without a native backend.
 pub fn os_page_size() -> usize {
