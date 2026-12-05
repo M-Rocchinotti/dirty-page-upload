@@ -99,8 +99,12 @@ fn run<B: Backend>(backend: B, policy: Policy, hot: usize, cold_per_frame: usize
     }
 }
 
-fn backends(len: usize) -> Vec<(&'static str, Box<dyn Fn() -> Box<dyn Backend>>)> {
-    let mut v: Vec<(&'static str, Box<dyn Fn() -> Box<dyn Backend>>)> = Vec::new();
+type MakeBackend = Box<dyn Fn() -> Box<dyn Backend>>;
+
+// The pushes are platform-dependent, so a `vec![]` literal does not fit.
+#[allow(clippy::vec_init_then_push)]
+fn backends(len: usize) -> Vec<(&'static str, MakeBackend)> {
+    let mut v: Vec<(&'static str, MakeBackend)> = Vec::new();
     #[cfg(windows)]
     v.push(("write-watch", Box::new(move || Box::new(dirty_page_upload::WriteWatchTracker::new(len).unwrap()))));
     #[cfg(any(windows, target_os = "linux", target_os = "android"))]
@@ -183,7 +187,7 @@ fn main() {
     let hot = 2048.min(pages / 4);
     let cold = (pages / 1000).max(1);
     let hc = Policy::HotCold(HotColdConfig { max_hot_bytes: 64 << 20, ..Default::default() });
-    println!("\n## Hot/cold policy: {hot} pages ({} MiB) written every frame + {cold} random cold pages\n", hot * page >> 20);
+    println!("\n## Hot/cold policy: {hot} pages ({} MiB) written every frame + {cold} random cold pages\n", (hot * page) >> 20);
     println!("| backend | policy | write ms | take ms | upload ms | total ms | faults | hot pages | ranges | MiB copied |");
     println!("|---|---|---|---|---|---|---|---|---|---|");
     for (name, make) in backends(len) {
